@@ -1,0 +1,11 @@
+server:
+  port: 0 # случайный свободный порт; актуальный адрес виден в Eureka
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5432/order_db
+    username: dbuser
+    password: 12345
+  jpa:
+    hibernate:
+      ddl-auto: update
