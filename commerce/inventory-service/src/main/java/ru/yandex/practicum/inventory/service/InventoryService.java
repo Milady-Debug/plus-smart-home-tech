@@ -8,6 +8,7 @@ import ru.yandex.practicum.inventory.dto.ReserveRequest;
 import ru.yandex.practicum.inventory.dto.ReserveResponse;
 import ru.yandex.practicum.inventory.dto.UpdateInventoryRequest;
 import ru.yandex.practicum.inventory.entity.InventoryRecord;
+import ru.yandex.practicum.inventory.exception.DuplicateInventoryRecordException;
 import ru.yandex.practicum.inventory.exception.InsufficientStockException;
 import ru.yandex.practicum.inventory.exception.NotFoundException;
 import ru.yandex.practicum.inventory.repository.InventoryRepository;
@@ -33,6 +34,10 @@ public class InventoryService {
 
     @Transactional
     public InventoryDto create(UpdateInventoryRequest request) {
+        if (inventoryRepository.findByProductId(request.productId()).isPresent()) {
+            throw new DuplicateInventoryRecordException(
+                    "Складская запись для товара с productId=" + request.productId() + " уже существует");
+        }
         InventoryRecord record = new InventoryRecord();
         record.setProductId(request.productId());
         record.setQuantity(request.quantity());
