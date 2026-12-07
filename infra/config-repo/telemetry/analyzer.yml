@@ -41,7 +41,9 @@ spring:
 grpc:
   client:
     hub-router:
-      address: 'static://localhost:59090'
+      # адрес ищем по имени сервиса через Service Discovery (Eureka),
+      # gRPC-порт библиотека возьмёт из метаданных экземпляра
+      address: 'discovery:///hub-router'
       enableKeepAlive: true
       keepAliveWithoutCalls: true
       negotiationType: plaintext
