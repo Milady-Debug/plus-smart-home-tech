@@ -24,6 +24,12 @@
             <artifactId>spring-boot-starter</artifactId>
         </dependency>
 
+        <!-- клиент Spring Cloud Config: настройки при запуске приходят с Config Server -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-config</artifactId>
+        </dependency>
+
         <!-- клиент Kafka; версия задана в корневом pom.xml -->
         <dependency>
             <groupId>org.apache.kafka</groupId>
