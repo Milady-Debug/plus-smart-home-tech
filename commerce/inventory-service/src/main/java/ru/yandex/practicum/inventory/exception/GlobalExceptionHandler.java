@@ -2,6 +2,7 @@ package ru.yandex.practicum.inventory.exception;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -31,6 +32,13 @@ public class GlobalExceptionHandler {
         return new ErrorResponse(HttpStatus.CONFLICT.value(), e.getMessage());
     }
 
+    @ExceptionHandler(DuplicateInventoryRecordException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleDuplicateRecord(DuplicateInventoryRecordException e) {
+        log.warn("Повторное создание складской записи: {}", e.getMessage());
+        return new ErrorResponse(HttpStatus.CONFLICT.value(), e.getMessage());
+    }
+
     /**
      * Конфликт оптимистичной блокировки: два запроса одновременно изменили одну запись.
      * Клиент должен повторить запрос.
@@ -41,6 +49,18 @@ public class GlobalExceptionHandler {
         log.warn("Конфликт конкурентного доступа: {}", e.getMessage());
         return new ErrorResponse(HttpStatus.CONFLICT.value(),
                 "Конфликт конкурентного доступа. Данные были изменены другим запросом. Повторите операцию.");
+    }
+
+    /**
+     * Нарушение ограничений БД (например, уникальности), не перехваченное на уровне сервиса,
+     * — например, всплывшее при коммите транзакции. Это конфликт данных, а не ошибка сервера.
+     */
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ErrorResponse handleDataIntegrityViolation(DataIntegrityViolationException e) {
+        log.warn("Нарушение целостности данных: {}", e.getMessage());
+        return new ErrorResponse(HttpStatus.CONFLICT.value(),
+                "Конфликт данных: запись с такими параметрами уже существует или нарушает ограничения БД.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)
