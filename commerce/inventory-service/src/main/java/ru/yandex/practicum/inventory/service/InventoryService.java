@@ -1,6 +1,7 @@
 package ru.yandex.practicum.inventory.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.yandex.practicum.inventory.dto.InventoryDto;
@@ -42,7 +43,15 @@ public class InventoryService {
         record.setProductId(request.productId());
         record.setQuantity(request.quantity());
         record.setReservedQuantity(0);
-        return toDto(inventoryRepository.save(record));
+        try {
+            // saveAndFlush, чтобы нарушение уникальности всплыло здесь, а не при коммите:
+            // при гонке двух параллельных POST оба могут пройти проверку isPresent,
+            // и без этого перехвата один из них упал бы с 500 вместо 409
+            return toDto(inventoryRepository.saveAndFlush(record));
+        } catch (DataIntegrityViolationException e) {
+            throw new DuplicateInventoryRecordException(
+                    "Складская запись для товара с productId=" + request.productId() + " уже существует");
+        }
     }
 
     @Transactional
