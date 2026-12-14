@@ -11,6 +11,8 @@ spring:
       ddl-auto: update
   cloud:
     openfeign:
+      circuitbreaker:
+        enabled: true # Feign-вызовы проходят через Spring Cloud Circuit Breaker
       client:
         config:
           default: # общие таймауты для всех Feign-клиентов
@@ -25,3 +27,18 @@ spring:
 logging:
   level:
     ru.yandex.practicum.order.feign.InventoryClient: DEBUG
+
+# Значения подобраны для локальной учебной проверки: маленькое окно и короткая
+# пауза позволяют увидеть переходы Circuit Breaker после нескольких запросов
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        sliding-window-size: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+  timelimiter:
+    configs:
+      default:
+        timeout-duration: 3s

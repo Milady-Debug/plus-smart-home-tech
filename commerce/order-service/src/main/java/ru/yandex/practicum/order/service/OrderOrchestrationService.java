@@ -11,11 +11,14 @@ import ru.yandex.practicum.order.dto.OrderDto;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
 import ru.yandex.practicum.order.dto.ReserveRequest;
 import ru.yandex.practicum.order.dto.ReserveResponse;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
 import ru.yandex.practicum.order.exception.OrderProcessingException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.ProductClient;
 import ru.yandex.practicum.order.feign.ProductDto;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -27,12 +30,20 @@ import java.util.Map;
  * Выполняет внешние вызовы к product-service и inventory-service
  * вне DB-транзакции; сохранение заказа делегирует OrderService,
  * чтобы @Transactional сработал через Spring-прокси отдельного бина.
+ *
+ * Сценарий различает три результата обращения к соседним сервисам:
+ * успешный ответ (заказ продолжается), бизнес-отказ (заказ отклоняется)
+ * и техническую деградацию (заказ принимается в статусе
+ * PENDING_CONFIRMATION для последующей проверки).
  */
 @Service
 @RequiredArgsConstructor
 public class OrderOrchestrationService {
 
     private static final Logger log = LoggerFactory.getLogger(OrderOrchestrationService.class);
+
+    private static final String STATUS_CONFIRMED = "CONFIRMED";
+    private static final String STATUS_PENDING_CONFIRMATION = "PENDING_CONFIRMATION";
 
     private final OrderService orderService;
     private final ProductClient productClient;
@@ -47,40 +58,74 @@ public class OrderOrchestrationService {
         }
 
         // 2. Данные товара запрашиваем один раз на productId в рамках
-        // текущего заказа и переиспользуем для всех его позиций
+        // текущего заказа и переиспользуем для всех его позиций.
+        // При технической недоступности каталога сохраняем связь с товаром
+        // через productId: техническое название и нулевая цена — данные
+        // будут восстановлены при ручной проверке
         Map<Long, ProductDto> products = new HashMap<>();
+        List<String> degradationReasons = new ArrayList<>();
         for (Long productId : totalByProduct.keySet()) {
-            ProductDto product = getProduct(productId);
-            if (!Boolean.TRUE.equals(product.active())) {
-                throw new OrderProcessingException(
-                        "Товар с id=" + productId + " снят с продажи");
+            switch (getProduct(productId)) {
+                case ServiceCallResult.Success<ProductDto> success -> {
+                    ProductDto product = success.value();
+                    if (!Boolean.TRUE.equals(product.active())) {
+                        throw new OrderProcessingException(
+                                "Товар с id=" + productId + " снят с продажи");
+                    }
+                    products.put(productId, product);
+                }
+                case ServiceCallResult.Failure<ProductDto> failure ->
+                        throw new OrderProcessingException(failure.message());
+                case ServiceCallResult.Degraded<ProductDto> degraded -> {
+                    degradationReasons.add(degraded.reason());
+                    products.put(productId, placeholderProduct(productId));
+                }
             }
-            products.put(productId, product);
         }
 
-        // 3. Резервирование на складе. Если сценарий сорвётся после
-        // успешного резерва, созданные резервы снимаются компенсацией
+        // 3. Резервирование на складе. Если данные каталога деградировали,
+        // слепое резервирование бессмысленно: заказ и так уходит на проверку.
+        // Если сценарий сорвётся после успешного резерва, созданные резервы
+        // снимаются компенсацией
         List<ReserveRequest> reserved = new ArrayList<>();
         try {
-            for (var entry : totalByProduct.entrySet()) {
-                ReserveRequest reserveRequest = new ReserveRequest(entry.getKey(), entry.getValue());
-                ReserveResponse response = reserveStock(reserveRequest);
-                if (!response.success()) {
-                    throw new OrderProcessingException(
-                            "Недостаточно товара с id=" + entry.getKey() + " на складе");
+            if (degradationReasons.isEmpty()) {
+                reserveLoop:
+                for (var entry : totalByProduct.entrySet()) {
+                    ReserveRequest reserveRequest = new ReserveRequest(entry.getKey(), entry.getValue());
+                    switch (reserveStock(reserveRequest)) {
+                        case ServiceCallResult.Success<ReserveResponse> success -> {
+                            if (!success.value().success()) {
+                                throw new OrderProcessingException(
+                                        "Недостаточно товара с id=" + entry.getKey() + " на складе");
+                            }
+                            reserved.add(reserveRequest);
+                        }
+                        case ServiceCallResult.Failure<ReserveResponse> failure ->
+                                throw new OrderProcessingException(failure.message());
+                        case ServiceCallResult.Degraded<ReserveResponse> degraded -> {
+                            degradationReasons.add(degraded.reason());
+                            break reserveLoop;
+                        }
+                    }
                 }
-                reserved.add(reserveRequest);
             }
 
-            // 4. Снимок товарных данных и сохранение заказа в своей базе
-            return orderService.saveOrder(toOrderData(request, products));
+            // 4. Снимок товарных данных и сохранение заказа в своей базе.
+            // При деградации заказ принимается на проверку, а не отклоняется
+            boolean degraded = !degradationReasons.isEmpty();
+            OrderData orderData = toOrderData(request, products, degraded, degradationReasons);
+            return orderService.saveOrder(orderData);
         } catch (RuntimeException e) {
             releaseReservedQuietly(reserved);
             throw e;
         }
     }
 
-    private OrderData toOrderData(CreateOrderRequest request, Map<Long, ProductDto> products) {
+    private OrderData toOrderData(CreateOrderRequest request,
+                                  Map<Long, ProductDto> products,
+                                  boolean degraded,
+                                  List<String> degradationReasons) {
         List<OrderData.OrderItemData> items = new ArrayList<>();
         for (OrderItemRequest item : request.items()) {
             ProductDto product = products.get(item.productId());
@@ -90,22 +135,48 @@ public class OrderOrchestrationService {
                     item.quantity(),
                     product.price()));
         }
-        return new OrderData(request.customerName(), request.customerEmail(), items);
+        String status = degraded ? STATUS_PENDING_CONFIRMATION : STATUS_CONFIRMED;
+        String statusDetails = degraded
+                ? "Заказ требует ручной проверки: " + String.join("; ", degradationReasons)
+                : null;
+        return new OrderData(request.customerName(), request.customerEmail(),
+                status, statusDetails, items);
     }
 
-    private ProductDto getProduct(Long productId) {
+    private ServiceCallResult<ProductDto> getProduct(Long productId) {
         try {
-            return productClient.getProductById(productId);
+            return new ServiceCallResult.Success<>(productClient.getProductById(productId));
+        } catch (ProductServiceUnavailableException e) {
+            return new ServiceCallResult.Degraded<>("каталог временно недоступен");
         } catch (FeignException e) {
-            throw mapProductException(e, productId);
+            if (e.status() == 404) {
+                return new ServiceCallResult.Failure<>("Товар с id=" + productId + " не найден");
+            }
+            log.warn("Ошибка при получении товара с id={}: статус {}", productId, e.status());
+            return new ServiceCallResult.Degraded<>(
+                    "каталог вернул ошибку при запросе товара с id=" + productId);
         }
     }
 
-    private ReserveResponse reserveStock(ReserveRequest request) {
+    private ServiceCallResult<ReserveResponse> reserveStock(ReserveRequest request) {
+        Long productId = request.productId();
         try {
-            return inventoryClient.reserveStock(request);
+            return new ServiceCallResult.Success<>(inventoryClient.reserveStock(request));
+        } catch (InventoryServiceUnavailableException e) {
+            return new ServiceCallResult.Degraded<>(
+                    "резервирование не подтверждено: склад временно недоступен");
         } catch (FeignException e) {
-            throw mapInventoryException(e, request.productId());
+            if (e.status() == 404) {
+                return new ServiceCallResult.Failure<>(
+                        "Складская запись для товара с id=" + productId + " не найдена");
+            }
+            if (e.status() == 409) {
+                return new ServiceCallResult.Failure<>(
+                        "Недостаточно товара с id=" + productId + " на складе");
+            }
+            log.warn("Ошибка при резервировании товара с id={}: статус {}", productId, e.status());
+            return new ServiceCallResult.Degraded<>(
+                    "резервирование не подтверждено: склад вернул ошибку");
         }
     }
 
@@ -113,7 +184,8 @@ public class OrderOrchestrationService {
      * Компенсация: снимает уже созданные резервы. Это не распределённая
      * транзакция, а обратное действие через публичный API склада.
      * Ошибку снятия резерва только логируем, чтобы не маскировать
-     * исходную причину сбоя сценария.
+     * исходную причину сбоя сценария: по логам видно, что в системе
+     * остался резерв, требующий отдельной проверки.
      */
     private void releaseReservedQuietly(List<ReserveRequest> reserved) {
         for (ReserveRequest reserve : reserved) {
@@ -126,24 +198,8 @@ public class OrderOrchestrationService {
         }
     }
 
-    private OrderProcessingException mapProductException(FeignException e, Long productId) {
-        if (e.status() == 404) {
-            return new OrderProcessingException("Товар с id=" + productId + " не найден");
-        }
-        log.warn("Ошибка при получении товара с id={}: статус {}", productId, e.status());
-        return new OrderProcessingException("Не удалось получить данные товара с id=" + productId);
-    }
-
-    private OrderProcessingException mapInventoryException(FeignException e, Long productId) {
-        if (e.status() == 404) {
-            return new OrderProcessingException(
-                    "Складская запись для товара с id=" + productId + " не найдена");
-        }
-        if (e.status() == 409) {
-            return new OrderProcessingException(
-                    "Недостаточно товара с id=" + productId + " на складе");
-        }
-        log.warn("Ошибка при резервировании товара с id={}: статус {}", productId, e.status());
-        return new OrderProcessingException("Не удалось зарезервировать товар с id=" + productId);
+    private static ProductDto placeholderProduct(Long productId) {
+        return new ProductDto(productId, "Товар #" + productId + " (ожидает проверки)",
+                null, BigDecimal.ZERO, null);
     }
 }

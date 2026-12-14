@@ -13,7 +13,9 @@ import ru.yandex.practicum.order.dto.OrderData;
 import ru.yandex.practicum.order.dto.OrderItemRequest;
 import ru.yandex.practicum.order.dto.ReserveRequest;
 import ru.yandex.practicum.order.dto.ReserveResponse;
+import ru.yandex.practicum.order.exception.InventoryServiceUnavailableException;
 import ru.yandex.practicum.order.exception.OrderProcessingException;
+import ru.yandex.practicum.order.exception.ProductServiceUnavailableException;
 import ru.yandex.practicum.order.feign.InventoryClient;
 import ru.yandex.practicum.order.feign.ProductClient;
 import ru.yandex.practicum.order.feign.ProductDto;
@@ -22,7 +24,9 @@ import java.math.BigDecimal;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -61,9 +65,10 @@ class OrderOrchestrationServiceTest {
         orchestrationService.createOrder(request);
 
         verify(inventoryClient).reserveStock(new ReserveRequest(1L, 2));
-        ArgumentCaptor<OrderData> captor = ArgumentCaptor.forClass(OrderData.class);
-        verify(orderService).saveOrder(captor.capture());
-        OrderData.OrderItemData item = captor.getValue().items().get(0);
+        OrderData saved = captureSavedOrder();
+        assertEquals("CONFIRMED", saved.status());
+        assertNull(saved.statusDetails());
+        OrderData.OrderItemData item = saved.items().get(0);
         // снимок товарных данных из каталога, а не из запроса клиента
         assertEquals("Умная лампа", item.productName());
         assertEquals(new BigDecimal("199.90"), item.price());
@@ -144,6 +149,49 @@ class OrderOrchestrationServiceTest {
 
         assertEquals("Товар с id=999 не найден", e.getMessage());
         verify(inventoryClient, never()).reserveStock(any());
+    }
+
+    @Test
+    void createOrder_productServiceUnavailable_savesPendingOrderWithPlaceholder() {
+        when(productClient.getProductById(1L))
+                .thenThrow(new ProductServiceUnavailableException(1L, new RuntimeException("down")));
+
+        orchestrationService.createOrder(request(new OrderItemRequest(1L, 2)));
+
+        // без данных каталога резервирование не выполняется
+        verify(inventoryClient, never()).reserveStock(any());
+        OrderData saved = captureSavedOrder();
+        assertEquals("PENDING_CONFIRMATION", saved.status());
+        assertTrue(saved.statusDetails().contains("ручной проверки"));
+        OrderData.OrderItemData item = saved.items().get(0);
+        // связь с товаром сохранена: productId, техническое название, цена 0
+        assertEquals(1L, item.productId());
+        assertEquals("Товар #1 (ожидает проверки)", item.productName());
+        assertEquals(BigDecimal.ZERO, item.price());
+        assertEquals(2, item.quantity());
+    }
+
+    @Test
+    void createOrder_inventoryServiceUnavailable_savesPendingOrderWithProductSnapshot() {
+        when(productClient.getProductById(1L)).thenReturn(activeProduct);
+        when(inventoryClient.reserveStock(any()))
+                .thenThrow(new InventoryServiceUnavailableException(1L, new RuntimeException("down")));
+
+        orchestrationService.createOrder(request(new OrderItemRequest(1L, 2)));
+
+        OrderData saved = captureSavedOrder();
+        assertEquals("PENDING_CONFIRMATION", saved.status());
+        assertTrue(saved.statusDetails().contains("резервирование не подтверждено"));
+        OrderData.OrderItemData item = saved.items().get(0);
+        // данные каталога получены, поэтому снимок настоящий
+        assertEquals("Умная лампа", item.productName());
+        assertEquals(new BigDecimal("199.90"), item.price());
+    }
+
+    private OrderData captureSavedOrder() {
+        ArgumentCaptor<OrderData> captor = ArgumentCaptor.forClass(OrderData.class);
+        verify(orderService).saveOrder(captor.capture());
+        return captor.getValue();
     }
 
     private CreateOrderRequest request(OrderItemRequest... items) {
