@@ -1,0 +1,13 @@
+spring:
+  application:
+    name: discovery-server
+
+server:
+  port: 8761
+
+eureka:
+  client:
+    # standalone-режим: единственный Eureka Server,
+    # не регистрируется сам в себе и не тянет реестр от других серверов
+    registerWithEureka: false
+    fetchRegistry: false

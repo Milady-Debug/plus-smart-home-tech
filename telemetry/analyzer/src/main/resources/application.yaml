@@ -1,0 +1,7 @@
+# стартовая конфигурация: только то, что нужно, чтобы найти внешние настройки.
+# рабочие параметры лежат в infra/config-repo (общий application.yml + telemetry/analyzer.yml)
+spring:
+  application:
+    name: analyzer
+  config:
+    import: configserver:http://localhost:8888
