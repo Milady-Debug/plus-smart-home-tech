@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import ru.yandex.practicum.order.dto.ReserveRequest;
 import ru.yandex.practicum.order.dto.ReserveResponse;
 
-@FeignClient(name = "inventory-service")
+@FeignClient(name = "inventory-service", fallbackFactory = InventoryClientFallbackFactory.class)
 public interface InventoryClient {
 
     @PostMapping("/api/inventory/reserve")

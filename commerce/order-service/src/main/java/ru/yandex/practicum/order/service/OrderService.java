@@ -20,23 +20,23 @@ import java.util.List;
 @Transactional(readOnly = true)
 public class OrderService {
 
-    private static final String STATUS_CONFIRMED = "CONFIRMED";
-
     private final OrderRepository orderRepository;
 
     /**
      * Сохраняет заказ в базе order-service. Вызывается оркестратором
      * уже после всех удалённых вызовов, чтобы HTTP-запросы к соседним
      * сервисам не выполнялись внутри открытой DB-транзакции.
-     * Статус CONFIRMED: к этому моменту товар проверен в каталоге
-     * и зарезервирован на складе.
+     * Статус определяет оркестратор: CONFIRMED, если товар проверен
+     * в каталоге и зарезервирован на складе, или PENDING_CONFIRMATION
+     * при технической деградации соседних сервисов.
      */
     @Transactional
     public OrderDto saveOrder(OrderData data) {
         OrderEntity order = new OrderEntity();
         order.setCustomerName(data.customerName());
         order.setCustomerEmail(data.customerEmail());
-        order.setStatus(STATUS_CONFIRMED);
+        order.setStatus(data.status());
+        order.setStatusDetails(data.statusDetails());
         order.setCreatedAt(LocalDateTime.now());
 
         // позиции — снимок товарных данных на момент оформления:
