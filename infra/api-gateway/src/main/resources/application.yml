@@ -1,0 +1,7 @@
+# стартовая конфигурация: только то, что нужно, чтобы найти внешние настройки.
+# маршруты, порт и правила Gateway лежат в infra/config-repo/infra/api-gateway.yml
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: configserver:http://localhost:8888
