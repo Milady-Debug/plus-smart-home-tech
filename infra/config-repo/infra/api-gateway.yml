@@ -1,6 +1,21 @@
 server:
   port: 8080 # единая входная точка для внешних клиентов
 
+# учебные пользователи security-границы Gateway.
+# ivan — покупатель (USER), anna — администратор (USER, ADMIN)
+app:
+  security:
+    users:
+      - username: ivan
+        password: ivan
+        roles:
+          - USER
+      - username: anna
+        password: anna
+        roles:
+          - USER
+          - ADMIN
+
 spring:
   cloud:
     gateway:

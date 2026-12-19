@@ -1,0 +1,60 @@
+# тестовая конфигурация: Config Server и Eureka не поднимаются,
+# security-правила проверяются изолированно от инфраструктуры
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: "optional:configserver:"
+  cloud:
+    config:
+      enabled: false
+    gateway:
+      # разрешённые security-слоем запросы уходят в тестовый backend-обработчик,
+      # а не в реальные бизнес-сервисы
+      routes:
+        - id: test-backend
+          uri: forward:/test-backend
+          predicates:
+            - Path=/api/**
+
+      # CORS-настройки зеркалят продуктовую конфигурацию из config-repo:
+      # без них preflight-запрос отклоняется CORS-обработчиком Gateway
+      globalcors:
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowed-origins:
+              - http://localhost:3000
+              - http://localhost:5173
+              - http://localhost:8443
+            allowed-methods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowed-headers:
+              - '*'
+            exposed-headers:
+              - Location
+            allow-credentials: true
+            max-age: 3600
+
+eureka:
+  client:
+    enabled: false
+
+# учебные пользователи для тестов
+app:
+  security:
+    users:
+      - username: ivan
+        password: ivan
+        roles:
+          - USER
+      - username: anna
+        password: anna
+        roles:
+          - USER
+          - ADMIN
