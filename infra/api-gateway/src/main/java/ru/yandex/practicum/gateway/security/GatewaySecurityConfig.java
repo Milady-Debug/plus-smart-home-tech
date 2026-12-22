@@ -66,9 +66,10 @@ public class GatewaySecurityConfig {
                                 "/api/inventory/**").permitAll()
                         // полный список заказов — административное действие
                         .pathMatchers(HttpMethod.GET, "/api/orders").hasRole("ADMIN")
-                        // пользовательские действия покупателя
+                        // пользовательские действия покупателя:
+                        // /api/orders/* матчат один сегмент пути — и by-email, и {id}
                         .pathMatchers(HttpMethod.POST, "/api/orders/**").hasRole("USER")
-                        .pathMatchers(HttpMethod.GET, "/api/orders/by-email", "/api/orders/*").hasRole("USER")
+                        .pathMatchers(HttpMethod.GET, "/api/orders/*").hasRole("USER")
                         // изменяющие операции с каталогом, категориями и остатками.
                         // GET-запросы сюда не попадают: они уже разрешены правилом выше
                         .pathMatchers("/api/products/**",
