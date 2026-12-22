@@ -3,15 +3,19 @@ server:
 
 # учебные пользователи security-границы Gateway.
 # ivan — покупатель (USER), anna — администратор (USER, ADMIN)
+# Пароли вынесены в переменные окружения: в конфиге остаются только ссылки
+# на них, значения после двоеточия — дефолты для локального запуска.
+# В реальном окружении переменные задаются снаружи (или подставляются
+# из секрет-хранилища), и пароли в репозиторий не попадают.
 app:
   security:
     users:
       - username: ivan
-        password: ivan
+        password: ${APP_SECURITY_IVAN_PASSWORD:ivan}
         roles:
           - USER
       - username: anna
-        password: anna
+        password: ${APP_SECURITY_ANNA_PASSWORD:anna}
         roles:
           - USER
           - ADMIN
