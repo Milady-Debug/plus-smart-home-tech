@@ -1,0 +1,136 @@
+server:
+  port: 8080 # единая входная точка для внешних клиентов
+
+# учебные пользователи security-границы Gateway.
+# ivan — покупатель (USER), anna — администратор (USER, ADMIN)
+# Пароли вынесены в переменные окружения: в конфиге остаются только ссылки
+# на них, значения после двоеточия — дефолты для локального запуска.
+# В реальном окружении переменные задаются снаружи (или подставляются
+# из секрет-хранилища), и пароли в репозиторий не попадают.
+app:
+  security:
+    users:
+      - username: ivan
+        password: ${APP_SECURITY_IVAN_PASSWORD:ivan}
+        roles:
+          - USER
+      - username: anna
+        password: ${APP_SECURITY_ANNA_PASSWORD:anna}
+        roles:
+          - USER
+          - ADMIN
+
+spring:
+  cloud:
+    gateway:
+      # автоматическая публикация маршрутов по сервисам из Eureka отключена:
+      # наружу открываются только явно описанные пути публичного API
+      discovery:
+        locator:
+          enabled: false
+
+      # CORS настраивается централизованно на HTTP-границе системы
+      globalcors:
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowed-origins:
+              - http://localhost:3000
+              - http://localhost:5173
+              - http://localhost:8443
+            allowed-methods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowed-headers:
+              - '*'
+            exposed-headers:
+              - Location
+            allow-credentials: true
+            max-age: 3600
+
+      # явные маршруты к бизнес-сервисам через lb://service-name.
+      # read-маршруты с Method=GET идут первыми: к ним применяется Retry
+      # только для безопасных запросов на чтение и только при технических
+      # статусах 502/503/504; изменяющие запросы (POST, PATCH и т.д.)
+      # автоматически не повторяются
+      routes:
+        - id: product-service-read
+          uri: lb://product-service
+          predicates:
+            - Path=/api/products/**,/api/categories/**
+            - Method=GET
+          filters:
+            - name: Retry
+              args:
+                retries: 2
+                statuses:
+                  - BAD_GATEWAY
+                  - SERVICE_UNAVAILABLE
+                  - GATEWAY_TIMEOUT
+                methods:
+                  - GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+
+        - id: inventory-service-read
+          uri: lb://inventory-service
+          predicates:
+            - Path=/api/inventory/**
+            - Method=GET
+          filters:
+            - name: Retry
+              args:
+                retries: 2
+                statuses:
+                  - BAD_GATEWAY
+                  - SERVICE_UNAVAILABLE
+                  - GATEWAY_TIMEOUT
+                methods:
+                  - GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+
+        - id: order-service-read
+          uri: lb://order-service
+          predicates:
+            - Path=/api/orders/**
+            - Method=GET
+          filters:
+            - name: Retry
+              args:
+                retries: 2
+                statuses:
+                  - BAD_GATEWAY
+                  - SERVICE_UNAVAILABLE
+                  - GATEWAY_TIMEOUT
+                methods:
+                  - GET
+                backoff:
+                  firstBackoff: 100ms
+                  maxBackoff: 500ms
+
+        - id: product-service-products
+          uri: lb://product-service
+          predicates:
+            - Path=/api/products/**
+
+        - id: product-service-categories
+          uri: lb://product-service
+          predicates:
+            - Path=/api/categories/**
+
+        - id: inventory-service
+          uri: lb://inventory-service
+          predicates:
+            - Path=/api/inventory/**
+
+        - id: order-service
+          uri: lb://order-service
+          predicates:
+            - Path=/api/orders/**
